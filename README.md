@@ -155,15 +155,13 @@ is left out of `fixes` and named in `unresolvedFixes`.
 
 ## Build, test and deploy
 
-This project uses [semantic versioning](https://semver.org/spec/v2.0.0.html). Bump the version in every PR:
+This project uses [semantic versioning](https://semver.org/spec/v2.0.0.html). The version lives in `package.json`, and
+pull requests set it. Title every PR as a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/):
+`feat: …` raises the minor version, a `!` before the colon (`feat!: …`) the major version, and every other type
+(`fix`, `chore`, `docs`, …) the patch version. The `version` check commits the new version to the PR branch.
 
-```shell
-docker compose exec app npm version 2.1.0 --no-git-tag-version
-```
-
-`integrity` checks the version is new and plans the infrastructure in `infra/`. When `main` moves, the release workflow
-tags the version and applies `infra/` with OpenTofu, which deploys the new bundle to AWS Lambda — see the
-[deployment guide][docs-deployment].
+`integrity` plans the infrastructure in `infra/`. When `main` moves, the release workflow tags the version and applies
+`infra/` with OpenTofu, which deploys the new bundle to AWS Lambda — see the [deployment guide][docs-deployment].
 
 Everything runs in Docker:
 
