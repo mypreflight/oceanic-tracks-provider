@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MyPreflight oceanic tracks provider",
-    "description": "An AWS Lambda function returning today's organised oceanic tracks, with every fix placed on the map. It serves the Pacific tracks (PACOTS) from the FAA NOTAM Management Service and the North Atlantic tracks (NAT) from the FAA's public NAT track feed.\n\nServed from a Lambda Function URL. Every request must carry the function secret as `Authorization: Bearer <secret>`; the function answers 401 before doing anything else otherwise.",
+    "description": "An AWS Lambda function returning today's organised oceanic tracks, with every fix placed on the map. It serves the Pacific tracks (PACOTS) from the FAA NOTAM Management Service and the North Atlantic tracks (NAT) from the FAA's public NAT track feed.\n\nServed from a Lambda Function URL. Every request must carry the function secret as `Authorization: Bearer <secret>`; the function answers 401 before doing anything else otherwise. It also serves the NOTAMs at any airports from the same FAA service.",
     "version": "2.1.0",
     "license": {
       "name": "Unlicense",
@@ -87,6 +87,262 @@
           }
         }
       }
+    },
+    "/notams": {
+      "get": {
+        "summary": "List one airport's NOTAMs",
+        "description": "Returns every international, domestic and FDC NOTAM in force or to come at one airport, in one FAA request. Cancellations, expired NOTAMs and US military ones are left out.",
+        "operationId": "listAirportNotams",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "required": true,
+            "description": "ICAO code of the airport. The FAA refuses more than one.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{4}$",
+              "examples": ["KBOS"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The airport's NOTAMs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotamSet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter is missing or unreadable; refused with BAD_REQUEST before the FAA is asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token; the function refuses the request with UNAUTHORIZED",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The FAA credentials are not configured, or an unexpected failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The FAA NOTAM service is unreachable, refused the request or answered with something unreadable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notams/all": {
+      "get": {
+        "summary": "List every NOTAM of one class at many airports",
+        "description": "Reads the FAA's full download of one class and returns the NOTAMs in force or to come at the airports asked for, so an airport missing from the answer has none of that class. Answers are gzipped when the caller accepts it.",
+        "operationId": "listAllNotams",
+        "parameters": [
+          {
+            "name": "classification",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NotamClassification"
+            }
+          },
+          {
+            "name": "locations",
+            "in": "query",
+            "required": true,
+            "description": "ICAO codes of the airports, separated by commas.",
+            "schema": {
+              "type": "string",
+              "examples": ["KBOS,EDDF"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The NOTAMs of that class",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotamSet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter is missing or unreadable; refused with BAD_REQUEST before the FAA is asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token; the function refuses the request with UNAUTHORIZED",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The FAA credentials are not configured, or an unexpected failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The FAA NOTAM service is unreachable, refused the request or answered with something unreadable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notams/changes": {
+      "get": {
+        "summary": "List what changed since a time",
+        "description": "Returns the NOTAMs at the airports asked for that were published or amended since a time, and the ones that ended there: cancelled or replaced, whether the FAA marked them or only the later NOTAM names them. One FAA request.",
+        "operationId": "listNotamChanges",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": true,
+            "description": "A time within the last 3 hours. A caller further behind loads its airports again.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "locations",
+            "in": "query",
+            "required": true,
+            "description": "ICAO codes of the airports, separated by commas.",
+            "schema": {
+              "type": "string",
+              "examples": ["KBOS,EDDF"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotamChanges"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter is missing or unreadable; refused with BAD_REQUEST before the FAA is asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token; the function refuses the request with UNAUTHORIZED",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The FAA credentials are not configured, or an unexpected failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The FAA NOTAM service is unreachable, refused the request or answered with something unreadable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -109,6 +365,7 @@
               "code": {
                 "type": "string",
                 "enum": [
+                  "BAD_REQUEST",
                   "UNAUTHORIZED",
                   "NMS_UNAVAILABLE",
                   "FIX_DIRECTORY_UNAVAILABLE",
@@ -260,6 +517,153 @@
           "longitude": {
             "type": "number",
             "examples": [-161.679633]
+          }
+        }
+      },
+      "NotamClassification": {
+        "type": "string",
+        "enum": ["international", "domestic", "fdc"],
+        "description": "How the FAA files the NOTAM: internationally distributed, US domestic, or issued by its Flight Data Center (US procedures and restrictions). A US airport has the same NOTAM as an international and a domestic one."
+      },
+      "Notam": {
+        "type": "object",
+        "required": [
+          "location",
+          "number",
+          "classification",
+          "type",
+          "qcode",
+          "issuedAt",
+          "updatedAt",
+          "validFrom",
+          "validTo",
+          "isEndEstimated",
+          "schedule",
+          "text",
+          "message"
+        ],
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "ICAO code of the airport.",
+            "examples": ["KBOS"]
+          },
+          "number": {
+            "type": "string",
+            "description": "The NOTAM's number, unique at its airport. A snow report's is written one way however the FAA spells it.",
+            "examples": ["A5465/26", "12/406", "SWEF1428/26"]
+          },
+          "classification": {
+            "$ref": "#/components/schemas/NotamClassification"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["new", "replacement"]
+          },
+          "qcode": {
+            "type": ["string", "null"],
+            "description": "ICAO Q-code. Null on most US domestic NOTAMs read from the full download.",
+            "examples": ["QMRLC"]
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was issued."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the FAA last changed the record."
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it comes into force."
+          },
+          "validTo": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When it ends, or null when it is permanent."
+          },
+          "isEndEstimated": {
+            "type": "boolean",
+            "description": "Whether the end is an estimate. Such a NOTAM stays in force until it is cancelled, so it is served for a week past its end."
+          },
+          "schedule": {
+            "type": ["string", "null"],
+            "description": "The hours it applies, as its item D) writes them.",
+            "examples": ["DAILY 2200-0330"]
+          },
+          "text": {
+            "type": "string",
+            "description": "What it says, without its header.",
+            "examples": ["RWY 15L/33R CLSD"]
+          },
+          "message": {
+            "type": "string",
+            "description": "The whole NOTAM as issued."
+          }
+        }
+      },
+      "NotamSet": {
+        "type": "object",
+        "required": ["fetchedAt", "notams"],
+        "properties": {
+          "fetchedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the function asked the FAA."
+          },
+          "notams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notam"
+            }
+          }
+        }
+      },
+      "NotamChanges": {
+        "type": "object",
+        "required": ["fetchedAt", "readUpTo", "notams", "ended"],
+        "properties": {
+          "fetchedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the function asked the FAA."
+          },
+          "readUpTo": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The latest update read, at any airport. Pass it, less a few minutes, as the next since."
+          },
+          "notams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notam"
+            }
+          },
+          "ended": {
+            "type": "array",
+            "description": "NOTAMs to remove.",
+            "items": {
+              "$ref": "#/components/schemas/EndedNotam"
+            }
+          }
+        }
+      },
+      "EndedNotam": {
+        "type": "object",
+        "required": ["location", "number"],
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "ICAO code of the airport.",
+            "examples": ["KBOS"]
+          },
+          "number": {
+            "type": "string",
+            "description": "The NOTAM's number, unique at its airport. A snow report's is written one way however the FAA spells it.",
+            "examples": ["A5465/26", "12/406", "SWEF1428/26"]
           }
         }
       }

@@ -1,9 +1,9 @@
 import {
   FixDirectoryUnavailableError,
+  InvalidNotamRequestError,
   TrackSourceNotConfiguredError,
   TrackSourceUnavailableError,
 } from "../../application/errors";
-import type { ListCurrentTracks } from "../../application/list-current-tracks";
 import type { TrackSet } from "../../domain/track";
 import { handleRequest } from "./handler";
 
@@ -13,13 +13,9 @@ const trackSet: TrackSet = {
   unreadableMessages: [],
 };
 
-function useCaseAnswering(execute: jest.Mock): () => ListCurrentTracks {
-  return () => ({ execute }) as unknown as ListCurrentTracks;
-}
-
 describe("handleRequest", () => {
   it("serves the current tracks", async () => {
-    const response = await handleRequest(useCaseAnswering(jest.fn().mockResolvedValue(trackSet)));
+    const response = await handleRequest(jest.fn().mockResolvedValue(trackSet));
 
     expect(response).toEqual({ statusCode: 200, body: trackSet });
   });
@@ -28,7 +24,7 @@ describe("handleRequest", () => {
     [new TrackSourceUnavailableError(), 502, "NMS_UNAVAILABLE", "The FAA NOTAM service is unavailable."],
     [new FixDirectoryUnavailableError(), 502, "FIX_DIRECTORY_UNAVAILABLE", "The FAA fix directory is unavailable."],
   ])("reports %p with its own status and code", async (error, status, code, message) => {
-    const response = await handleRequest(useCaseAnswering(jest.fn().mockRejectedValue(error)));
+    const response = await handleRequest(jest.fn().mockRejectedValue(error));
 
     expect(response).toEqual({ statusCode: status, body: { error: { code, message, status } } });
   });
@@ -51,11 +47,23 @@ describe("handleRequest", () => {
   });
 
   it("hides an unexpected failure behind an internal error", async () => {
-    const response = await handleRequest(useCaseAnswering(jest.fn().mockRejectedValue(new Error("boom"))));
+    const response = await handleRequest(jest.fn().mockRejectedValue(new Error("boom")));
 
     expect(response).toEqual({
       statusCode: 500,
-      body: { error: { code: "INTERNAL_ERROR", message: "Oceanic track lookup failed.", status: 500 } },
+      body: { error: { code: "INTERNAL_ERROR", message: "The request failed unexpectedly.", status: 500 } },
+    });
+  });
+
+  it("answers a request it cannot read with the reason", async () => {
+    const error = new InvalidNotamRequestError("The location parameter must be an ICAO code.");
+    const response = await handleRequest(jest.fn().mockRejectedValue(error));
+
+    expect(response).toEqual({
+      statusCode: 400,
+      body: {
+        error: { code: "BAD_REQUEST", message: "The location parameter must be an ICAO code.", status: 400 },
+      },
     });
   });
 });

@@ -1,10 +1,21 @@
 import { timingSafeEqual } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { TrackSourceNotConfiguredError } from "./application/errors";
+import { ListAirportNotams } from "./application/list-airport-notams";
+import { ListAllNotams } from "./application/list-all-notams";
 import { ListCurrentTracks } from "./application/list-current-tracks";
+import { ListNotamChanges } from "./application/list-notam-changes";
 import { NatMessages } from "./application/nat-messages";
 import { PacotsMessages } from "./application/pacots-messages";
 import { FixDirectoryClient } from "./infra/fix-directory/fix-directory.client";
 import { handleRequest } from "./infra/http/handler";
+import {
+  type QueryParameters,
+  readClassification,
+  readLocation,
+  readLocations,
+  readSince,
+} from "./infra/http/notam-request";
 import { NatFeedClient } from "./infra/nat/nat-feed.client";
 import { NmsClient } from "./infra/nms/nms.client";
 import { Logger } from "./shared/logger";
@@ -20,9 +31,24 @@ export type FunctionUrlResult = {
   statusCode: number;
   headers: Record<string, string>;
   body: string;
+  isBase64Encoded?: boolean;
 };
 
-const ROUTE = "/tracks";
+type UseCases = {
+  tracks: ListCurrentTracks;
+  airportNotams: ListAirportNotams;
+  allNotams: ListAllNotams;
+  changes: ListNotamChanges;
+};
+
+const ROUTES: Record<string, (query: QueryParameters) => Promise<unknown>> = {
+  "/tracks": () => resolveUseCases().tracks.execute(),
+  "/notams": (query) => resolveUseCases().airportNotams.execute(readLocation(query)),
+  "/notams/all": (query) => resolveUseCases().allNotams.execute(readClassification(query), readLocations(query)),
+  "/notams/changes": (query) => resolveUseCases().changes.execute(readSince(query, new Date()), readLocations(query)),
+};
+
+const UNCOMPRESSED_LIMIT = 1_000_000;
 
 const BEARER = /^Bearer +(.+)$/i;
 
@@ -38,10 +64,10 @@ const DEFAULT_USER_AGENT = "MyPreflight/1.0 (+https://mypreflight.io)";
 
 const logger = new Logger("TracksLambda");
 
-let useCase: ListCurrentTracks | undefined;
+let useCases: UseCases | undefined;
 
-function resolveUseCase(): ListCurrentTracks {
-  if (!useCase) {
+function resolveUseCases(): UseCases {
+  if (!useCases) {
     const clientId = process.env.NMS_CLIENT_ID;
     const clientSecret = process.env.NMS_CLIENT_SECRET;
 
@@ -54,22 +80,30 @@ function resolveUseCase(): ListCurrentTracks {
     const fixDirectoryHost = process.env.FIX_DIRECTORY_HOST || DEFAULT_FIX_DIRECTORY_HOST;
     const userAgent = process.env.OCEANIC_TRACKS_USER_AGENT || DEFAULT_USER_AGENT;
 
-    useCase = new ListCurrentTracks(
-      new PacotsMessages(new NmsClient({ host: nmsHost, clientId, clientSecret, userAgent })),
-      new NatMessages(new NatFeedClient({ host: natFeedHost, userAgent })),
-      new FixDirectoryClient({ host: fixDirectoryHost, userAgent }),
-    );
+    /** One client, so tracks and NOTAMs share the token and the spacing between requests. */
+    const nms = new NmsClient({ host: nmsHost, clientId, clientSecret, userAgent });
+
+    useCases = {
+      tracks: new ListCurrentTracks(
+        new PacotsMessages(nms),
+        new NatMessages(new NatFeedClient({ host: natFeedHost, userAgent })),
+        new FixDirectoryClient({ host: fixDirectoryHost, userAgent }),
+      ),
+      airportNotams: new ListAirportNotams(nms),
+      allNotams: new ListAllNotams(nms),
+      changes: new ListNotamChanges(nms),
+    };
 
     logger.log(
       `Cold start. Reading NOTAMs from ${nmsHost}, North Atlantic tracks from ${natFeedHost} and fixes from ${fixDirectoryHost}.`,
     );
   }
 
-  return useCase;
+  return useCases;
 }
 
 export function resetUseCase(): void {
-  useCase = undefined;
+  useCases = undefined;
 }
 
 function errorResponse(
@@ -106,6 +140,16 @@ function authorised(authorization: string | undefined): boolean {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
+/** Lambda refuses an answer above 6 MB, which every NOTAM at our airports comes close to. */
+function compressed(result: FunctionUrlResult): FunctionUrlResult {
+  return {
+    ...result,
+    headers: { ...result.headers, "Content-Encoding": "gzip" },
+    body: gzipSync(result.body).toString("base64"),
+    isBase64Encoded: true,
+  };
+}
+
 export async function handler(event: FunctionUrlEvent): Promise<FunctionUrlResult> {
   if (!authorised(event.headers?.authorization)) {
     return errorResponse(401, "UNAUTHORIZED", "The Authorization header is missing or wrong.", {
@@ -113,11 +157,17 @@ export async function handler(event: FunctionUrlEvent): Promise<FunctionUrlResul
     });
   }
 
-  if (event.rawPath !== ROUTE) {
-    return errorResponse(404, "NOT_FOUND", `The function answers on ${ROUTE} only.`);
+  const answer = Object.hasOwn(ROUTES, event.rawPath) ? ROUTES[event.rawPath] : undefined;
+
+  if (!answer) {
+    return errorResponse(404, "NOT_FOUND", `The function answers on ${Object.keys(ROUTES).join(", ")} only.`);
   }
 
-  const { statusCode, body } = await handleRequest(resolveUseCase);
+  const { statusCode, body } = await handleRequest(async () => answer(event.queryStringParameters ?? {}));
 
-  return { statusCode, headers: JSON_HEADERS, body: JSON.stringify(body) };
+  const result = { statusCode, headers: JSON_HEADERS, body: JSON.stringify(body) };
+
+  return result.body.length > UNCOMPRESSED_LIMIT && event.headers?.["accept-encoding"]?.includes("gzip")
+    ? compressed(result)
+    : result;
 }

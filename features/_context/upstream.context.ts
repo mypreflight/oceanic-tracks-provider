@@ -15,6 +15,7 @@ import {
   notamsResponse,
   TOKEN,
   TOKEN_PATH,
+  textFixture,
   withoutIdents,
 } from "../_helper/upstream.fixture";
 
@@ -121,6 +122,44 @@ Given("the NOTAM service finds no data for {word}", async (issuer: IssuerName) =
     { status: "Failure", errors: [{ code: "4.1", message: "No data found for provided location." }] },
     400,
   );
+});
+
+Given("the NOTAM service publishes Boston's NOTAMs", async () => {
+  await stub({
+    method: "GET",
+    path: NOTAMS_PATH,
+    query: { location: "KBOS" },
+    status: 200,
+    body: fixture("notams-boston.json"),
+  });
+});
+
+Given("the NOTAM service publishes changes", async () => {
+  await stub({ method: "GET", path: NOTAMS_PATH, status: 200, body: fixture("notam-changes.json") });
+});
+
+Given("the NOTAM service offers its international download at {string}", async (url: string) => {
+  await stub({ method: "GET", path: `${NOTAMS_PATH}/il/INTERNATIONAL`, status: 200, body: { data: { url } } });
+  await stub({
+    method: "GET",
+    path: "/nmsapi/v1/content/the-download",
+    status: 200,
+    body: textFixture("notam-download.xml"),
+  });
+});
+
+Given("the NOTAM service cuts its international download short", async () => {
+  await stub({
+    method: "GET",
+    path: "/nmsapi/v1/content/the-download",
+    status: 200,
+    body: textFixture("notam-download.xml").slice(0, -40),
+    priority: OVERRIDE,
+  });
+});
+
+Then("the NOTAM service should have answered {int} NOTAM request(s)", async (count: number) => {
+  expect(await callsTo({ method: "GET", path: NOTAMS_PATH })).toBe(count);
 });
 
 Given("the fix directory knows today's fixes", async () => {
