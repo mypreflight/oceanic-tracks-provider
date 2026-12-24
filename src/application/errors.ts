@@ -23,6 +23,8 @@ export class TrackSourceNotConfiguredError extends ApplicationError {
   }
 }
 
+export class InvalidNotamRequestError extends ApplicationError {}
+
 export class NatFeedUnavailableError extends ApplicationError {
   constructor() {
     super("The North Atlantic track feed is unavailable.");

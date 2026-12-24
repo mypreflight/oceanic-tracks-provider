@@ -26,11 +26,10 @@ createServer((request, response) => {
     requestContext: { http: { method: request.method ?? "GET" } },
   })
     .then((result) => {
-      response.writeHead(result.statusCode, {
-        ...result.headers,
-        "Content-Length": Buffer.byteLength(result.body),
-      });
-      response.end(result.body);
+      const body = Buffer.from(result.body, result.isBase64Encoded ? "base64" : "utf-8");
+
+      response.writeHead(result.statusCode, { ...result.headers, "Content-Length": body.length });
+      response.end(body);
     })
     .catch(() => {
       response.writeHead(500, { "Content-Type": "application/json" });

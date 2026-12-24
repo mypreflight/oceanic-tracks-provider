@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { TrackSourceNotConfiguredError } from "./application/errors";
 import type { TrackSet } from "./domain/track";
 import { handleRequest } from "./infra/http/handler";
@@ -84,27 +85,27 @@ describe("handler", () => {
     expect(handleRequestMock).toHaveBeenCalledTimes(1);
   });
 
-  it("composes the use case from the environment, once", async () => {
-    process.env.NMS_CLIENT_ID = "client-id";
-    process.env.NMS_CLIENT_SECRET = "client-secret";
-
-    await handler(event());
-    await handler(event());
-
-    const [first] = handleRequestMock.mock.calls[0];
-    const [second] = handleRequestMock.mock.calls[1];
-
-    expect(first()).toBe(second());
-  });
-
   it("reports missing NMS credentials through the handler", async () => {
     delete process.env.NMS_CLIENT_ID;
 
     await handler(event());
 
-    const [resolveUseCase] = handleRequestMock.mock.calls[0];
+    const [answer] = handleRequestMock.mock.calls[0];
 
-    expect(() => resolveUseCase()).toThrow(TrackSourceNotConfiguredError);
+    await expect(answer()).rejects.toThrow(TrackSourceNotConfiguredError);
+  });
+
+  it("compresses an answer too large for Lambda when the caller reads gzip", async () => {
+    const body = { notams: "RWY CLSD ".repeat(200_000) };
+    handleRequestMock.mockResolvedValue({ statusCode: 200, body });
+
+    const response = await handler(
+      event({ rawPath: "/notams/all", headers: { authorization: `Bearer ${SECRET}`, "accept-encoding": "gzip, br" } }),
+    );
+
+    expect(response.isBase64Encoded).toBe(true);
+    expect(response.headers["Content-Encoding"]).toBe("gzip");
+    expect(JSON.parse(gunzipSync(Buffer.from(response.body, "base64")).toString())).toEqual(body);
   });
 
   it.each([
@@ -160,16 +161,23 @@ describe("handler", () => {
     expect(response).toEqual(unauthorised());
   });
 
-  it.each(["/", "/tracks/", "/track", "/oceanic-tracks/tracks"])("answers 404 on %s", async (rawPath) => {
-    const response = await handler(event({ rawPath }));
+  it.each(["/", "/tracks/", "/track", "/notam", "/toString", "/oceanic-tracks/tracks"])(
+    "answers 404 on %s",
+    async (rawPath) => {
+      const response = await handler(event({ rawPath }));
 
-    expect(response).toEqual({
-      statusCode: 404,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        error: { code: "NOT_FOUND", message: "The function answers on /tracks only.", status: 404 },
-      }),
-    });
-    expect(handleRequestMock).not.toHaveBeenCalled();
-  });
+      expect(response).toEqual({
+        statusCode: 404,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          error: {
+            code: "NOT_FOUND",
+            message: "The function answers on /tracks, /notams, /notams/all, /notams/changes only.",
+            status: 404,
+          },
+        }),
+      });
+      expect(handleRequestMock).not.toHaveBeenCalled();
+    },
+  );
 });

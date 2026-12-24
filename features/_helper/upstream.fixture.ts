@@ -33,6 +33,10 @@ export function fixture<T>(name: string): T {
   return JSON.parse(readFileSync(join(__dirname, "..", "_fixture", name), "utf-8")) as T;
 }
 
+export function textFixture(name: string): string {
+  return readFileSync(join(__dirname, "..", "_fixture", name), "utf-8");
+}
+
 export function withoutIdents(name: string, idents: string[]): { features: Feature[] } {
   const { features } = fixture<{ features: Feature[] }>(name);
 

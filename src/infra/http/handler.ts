@@ -1,10 +1,10 @@
 import {
   type ApplicationError,
   FixDirectoryUnavailableError,
+  InvalidNotamRequestError,
   TrackSourceNotConfiguredError,
   TrackSourceUnavailableError,
 } from "../../application/errors";
-import type { ListCurrentTracks } from "../../application/list-current-tracks";
 import { describeError, Logger, stackOf } from "../../shared/logger";
 
 export type HandlerResponse = {
@@ -40,31 +40,35 @@ const ERROR_RESPONSES: ErrorResponse[] = [
   },
 ];
 
-const logger = new Logger("TracksHandler");
+const logger = new Logger("Handler");
 
 function errorBody(status: number, code: string, message: string): HandlerResponse {
   return { statusCode: status, body: { error: { code, message, status } } };
 }
 
-export async function handleRequest(resolveUseCase: () => ListCurrentTracks): Promise<HandlerResponse> {
+export async function handleRequest(answer: () => Promise<unknown>): Promise<HandlerResponse> {
   const startedAt = Date.now();
 
   try {
-    const tracks = await resolveUseCase().execute();
-    logger.log(`Served ${tracks.tracks.length} tracks in ${Date.now() - startedAt}ms.`);
+    const body = await answer();
+    logger.log(`Answered in ${Date.now() - startedAt}ms.`);
 
-    return { statusCode: 200, body: tracks };
+    return { statusCode: 200, body };
   } catch (error) {
+    if (error instanceof InvalidNotamRequestError) {
+      return errorBody(400, "BAD_REQUEST", error.message);
+    }
+
     const known = ERROR_RESPONSES.find((response) => error instanceof response.error);
 
     if (known) {
-      logger.warn(`Track lookup failed after ${Date.now() - startedAt}ms with ${known.status} ${known.code}.`);
+      logger.warn(`Request failed after ${Date.now() - startedAt}ms with ${known.status} ${known.code}.`);
 
       return errorBody(known.status, known.code, known.message);
     }
 
-    logger.error(`Track lookup crashed after ${Date.now() - startedAt}ms: ${describeError(error)}`, stackOf(error));
+    logger.error(`Request crashed after ${Date.now() - startedAt}ms: ${describeError(error)}`, stackOf(error));
 
-    return errorBody(500, "INTERNAL_ERROR", "Oceanic track lookup failed.");
+    return errorBody(500, "INTERNAL_ERROR", "The request failed unexpectedly.");
   }
 }

@@ -8,9 +8,14 @@ let statusCode: number;
 let headers: Record<string, string>;
 let body: unknown;
 
-async function invoke(authorization: string | undefined): Promise<void> {
+async function invoke(
+  authorization: string | undefined,
+  rawPath = "/tracks",
+  queryStringParameters: Record<string, string> = {},
+): Promise<void> {
   const result = await handler({
-    rawPath: "/tracks",
+    rawPath,
+    queryStringParameters,
     headers: authorization === undefined ? {} : { authorization },
     requestContext: { http: { method: "GET" } },
   });
@@ -40,6 +45,17 @@ function track(identifier: string): OceanicTrack {
 
 When("I invoke the function", async () => {
   await invoke(`Bearer ${process.env.OCEANIC_TRACKS_FUNCTION_SECRET}`);
+});
+
+When("I ask the function for {string}", async (target: string) => {
+  const since = new Date(Date.now() - 600_000).toISOString();
+  const url = new URL(target.replace("{ten minutes ago}", since), "http://localhost");
+
+  await invoke(
+    `Bearer ${process.env.OCEANIC_TRACKS_FUNCTION_SECRET}`,
+    url.pathname,
+    Object.fromEntries(url.searchParams),
+  );
 });
 
 When("I invoke the function without the function secret", async () => {

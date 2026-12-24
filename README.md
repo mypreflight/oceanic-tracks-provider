@@ -24,11 +24,13 @@ experience, integrate with SimBrief and other tools. Check out our homepage at [
   Atlantic track message sent in parts,
 - places every fix: points such as `52N140W` or `5430/20` from their own text, named fixes and navaids from the FAA's published
   aeronautical data, choosing the one nearest the track when a name exists in two places,
+- serves the NOTAMs of any airports in the world from the same FAA service, with their hours, as they are now or as they
+  changed since a given time,
 - reports what it could not read or place instead of guessing,
 - keeps the FAA key and the FAA's rate limit in one place, away from the backend.
 
 It exists as a separate service so the NOTAM formats, the FAA credentials and the FAA's limit of one data pull every
-3 minutes stay behind one small contract. A failure here takes out the track layer, not the backend.
+3 minutes stay behind one small contract. A failure here takes out the track layer and fresh NOTAMs, not the backend.
 
 The backend lives in [flight-tracker-api][repo-api] and the web app in [flight-tracker-app][repo-app].
 
@@ -83,7 +85,8 @@ This app uses docker-based virtualization to run. To set up the project, follow 
 
 ### API documentation
 
-The contract is `openapi.json` in the repository root: `GET /tracks`, requiring the function secret as
+The contract is `openapi.json` in the repository root: `GET /tracks`, `GET /notams`, `GET /notams/all` and
+`GET /notams/changes`, requiring the function secret as
 `Authorization: Bearer <secret>`. `flight-tracker-api` vendors it and mirrors it in hand-written types. The Function
 URL and the secret are published in SSM:
 
@@ -95,7 +98,7 @@ SECRET=$(aws ssm get-parameter --name /mypreflight/oceanic-tracks-provider/secre
 curl -H "Authorization: Bearer $SECRET" "$URL/tracks"
 ```
 
-The function takes no arguments and answers with every track currently published:
+`/tracks` takes no arguments and answers with every track currently published:
 
 ```json
 {
@@ -121,8 +124,8 @@ The function takes no arguments and answers with every track currently published
 }
 ```
 
-Errors answer `{ "error": { "code", "message", "status" } }` with a matching status: `401` when the bearer token is
-missing or wrong, `404` on any path but `/tracks`, `502` when the FAA NOTAM service or fix directory is unreachable or
+Errors answer `{ "error": { "code", "message", "status" } }` with a matching status: `400` when a NOTAM
+request names no valid airport, class or time, `401` when the bearer token is missing or wrong, `404` on any other path, `502` when the FAA NOTAM service or fix directory is unreachable or
 refuses the request, `500` when the FAA credentials are missing or anything else fails.
 
 ### Code layout
@@ -131,8 +134,8 @@ The function is split into three layers under `src`, with dependencies pointing 
 
 | Layer | Holds |
 | --- | --- |
-| `domain` | The track model, coordinates, the Oakland, Fukuoka and North Atlantic message parsers, fix placement. No I/O. |
-| `application` | The list-current-tracks use case and its cache, the PACOTS issuers, the North Atlantic message assembly, the `TrackMessageSource`, `NatMessageSource` and `FixDirectory` ports, and its errors. |
+| `domain` | The track and NOTAM models, coordinates, the Oakland, Fukuoka and North Atlantic message parsers, fix placement. No I/O. |
+| `application` | The list-current-tracks use case and its cache, the three NOTAM use cases, the PACOTS issuers, the North Atlantic message assembly, the `TrackMessageSource`, `NotamSource`, `NatMessageSource` and `FixDirectory` ports, and its errors. |
 | `infra` | The FAA NOTAM service, NAT feed and fix directory clients implementing the ports, and the HTTP handler that turns errors into statuses and codes. |
 
 `shared` holds the logger, and `lambda.ts` wires the layers together and answers the Function URL. `architecture.spec.ts`

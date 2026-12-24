@@ -16,7 +16,7 @@ resource "aws_lambda_function" "function" {
   handler          = "lambda.handler"
   filename         = "${path.module}/../dist.zip"
   source_code_hash = filebase64sha256("${path.module}/../dist.zip")
-  memory_size      = 256
+  memory_size      = 512
   timeout          = 60
 
   environment {
