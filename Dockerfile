@@ -1,4 +1,4 @@
-FROM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS alpine-node-base
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS alpine-node-base
 RUN apk --no-cache add curl
 RUN npm install -g npm@12 && npm cache clean --force
 
